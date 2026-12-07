@@ -528,27 +528,33 @@ class _InvestigationsScreenState extends State<InvestigationsScreen> {
     }
   }
 
+
   // ===============================
   // SHOW REPORT
   // ===============================
   void _showFinalReportDialog(String report) {
     showDialog(
       context: context,
-      builder: (_) => AlertDialog(
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
         title: const Text(
           '🏥 COMPLETE TB ADR REPORT',
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
-        content: SingleChildScrollView(child: SelectableText(report)),
+        content: SingleChildScrollView(
+          child: SelectableText(report),
+        ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () {
+              Navigator.pop(dialogContext);
+            },
             child: const Text('Close'),
           ),
           ElevatedButton.icon(
             onPressed: () => _downloadReportPdf(report),
             icon: const Icon(Icons.download),
-            label: const Text('Download PDF'),
+            label: const Text('Preview & Download PDF'),
           ),
         ],
       ),
@@ -556,110 +562,155 @@ class _InvestigationsScreenState extends State<InvestigationsScreen> {
   }
 
   // ===============================
-  // PDF DOWNLOAD
+  // GENERATE PDF AND SHOW PREVIEW
   // ===============================
   Future<void> _downloadReportPdf(String reportText) async {
-  final pdf = pw.Document();
+    try {
+      final pdf = pw.Document();
 
-  // 🔹 Load logo
-  final logo = await imageFromAssetBundle('assets/images/logo.png');
+      // Load logo
+      final logo =
+          await imageFromAssetBundle('assets/images/logo.png');
 
-  final now = DateTime.now();
-final totalDuration =
-    QuestionnaireTimer.getElapsed();
+      final now = DateTime.now();
 
-final hours =
-    totalDuration.inHours;
+      final totalDuration =
+          QuestionnaireTimer.getElapsed();
 
-final minutes =
-    totalDuration.inMinutes
-        .remainder(60);
+      final hours = totalDuration.inHours;
+      final minutes = totalDuration.inMinutes.remainder(60);
+      final seconds = totalDuration.inSeconds.remainder(60);
 
-final seconds =
-    totalDuration.inSeconds
-        .remainder(60);
+      final formattedTime =
+          "${hours.toString().padLeft(2, '0')}:"
+          "${minutes.toString().padLeft(2, '0')}:"
+          "${seconds.toString().padLeft(2, '0')}";
 
-final formattedTime =
-    "${hours.toString().padLeft(2, '0')}:"
-    "${minutes.toString().padLeft(2, '0')}:"
-    "${seconds.toString().padLeft(2, '0')}";
-  pdf.addPage(
-    pw.MultiPage(
-      pageFormat: PdfPageFormat.a4,
-      margin: const pw.EdgeInsets.all(20),
-
-      build: (pw.Context context) => [
-
-        // ===============================
-        // 🔷 HEADER
-        // ===============================
-        pw.Row(
-          mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-          children: [
-            pw.Image(logo, width: 150, height: 150),
-            pw.Column(
-              crossAxisAlignment: pw.CrossAxisAlignment.end,
+      pdf.addPage(
+        pw.MultiPage(
+          pageFormat: PdfPageFormat.a4,
+          margin: const pw.EdgeInsets.all(20),
+          build: (pw.Context pdfContext) => [
+            // HEADER
+            pw.Row(
+              mainAxisAlignment:
+                  pw.MainAxisAlignment.spaceBetween,
               children: [
-                pw.Text(
-                  'TB ADR REPORT',
-                  style: pw.TextStyle(
-                    fontSize: 20,
-                    fontWeight: pw.FontWeight.bold,
-                    color: PdfColors.blue800,
-                  ),
+                pw.Image(
+                  logo,
+                  width: 150,
+                  height: 150,
                 ),
+                pw.Column(
+                  crossAxisAlignment:
+                      pw.CrossAxisAlignment.end,
+                  children: [
+                    pw.Text(
+                      'TB ADR REPORT',
+                      style: pw.TextStyle(
+                        fontSize: 20,
+                        fontWeight: pw.FontWeight.bold,
+                        color: PdfColors.blue800,
+                      ),
+                    ),
+                    pw.Text(
+                      'Generated on: '
+                      '${now.toLocal().toString().split('.')[0]}',
+                      style: const pw.TextStyle(fontSize: 10),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+
+            pw.SizedBox(height: 10),
+            pw.Divider(),
+            pw.SizedBox(height: 10),
+
+            // EXISTING FLD REPORT CONTENT
+            pw.Column(
+              crossAxisAlignment:
+                  pw.CrossAxisAlignment.start,
+              children: [
+                ..._buildStyledReport(reportText),
+
+                pw.SizedBox(height: 20),
+                pw.Divider(),
+                pw.SizedBox(height: 10),
+
                 pw.Text(
-                  'Generated on: ${now.toLocal().toString().split('.')[0]}',
-                  style: pw.TextStyle(fontSize: 10),
+                  'Time Taken: $formattedTime',
+                  style: pw.TextStyle(
+                    fontSize: 12,
+                    fontWeight: pw.FontWeight.bold,
+                    color: PdfColors.green800,
+                  ),
                 ),
               ],
             ),
           ],
         ),
+      );
 
-        pw.SizedBox(height: 10),
-        pw.Divider(),
+      // Generate PDF bytes
+      final pdfBytes = await pdf.save();
 
-        pw.SizedBox(height: 10),
+      if (!mounted) return;
 
-        // ===============================
-        // 🔷 BODY (structured)
-        // ===============================
-        pw.Column(
-  crossAxisAlignment: pw.CrossAxisAlignment.start,
-  children: [
-    ..._buildStyledReport(reportText),
+      // Open PDF preview, following the SLD workflow
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('TB ADR Report Preview'),
+          content: SizedBox(
+            width: 700,
+            height: 800,
+            child: PdfPreview(
+              build: (format) async => pdfBytes,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                _finishReport(dialogContext);
+              },
+              child: const Text('Finish'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
 
-    pw.SizedBox(height: 20),
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('PDF generation failed: $e'),
+        ),
+      );
+    }
+  }
 
-    pw.Divider(),
+  // ===============================
+  // FINISH REPORT
+  // ===============================
+  void _finishReport(BuildContext dialogContext) {
+    // Close PDF preview
+    Navigator.pop(dialogContext);
 
-    pw.SizedBox(height: 10),
+    // Close original report dialog
+    Navigator.pop(context);
 
-    pw.Text(
-      'Time Taken: $formattedTime',
-      style: pw.TextStyle(
-        fontSize: 12,
-        fontWeight: pw.FontWeight.bold,
-        color: PdfColors.green800,
-      ),
-    ),
-  ],
-),
-      ],
-    ),
-  );
+    // Reset questionnaire timer
+    QuestionnaireTimer.reset();
 
- await Printing.layoutPdf(
-  
-  name: 'TB_ADR_Report_${widget.reportId}.pdf',
-  onLayout: (PdfPageFormat format) async => pdf.save(),
-  
-);
-QuestionnaireTimer.reset();
-// Close application after download
-SystemNavigator.pop();
-}
+    // Return to application home
+    Navigator.of(context).pushNamedAndRemoveUntil(
+      '/',
+      (route) => false,
+    );
+  }
+
 List<pw.Widget> _buildStyledReport(String reportText) {
   final lines = reportText.split('\n');
 
